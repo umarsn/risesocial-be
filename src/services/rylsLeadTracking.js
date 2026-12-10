@@ -24,6 +24,17 @@ export async function recordRylsLead({ registrationId, step1, tracking }, reques
     return { eventId, pixelIds };
   }
 
+  const recordDelivery = (pixelId, status) => {
+    try {
+      const distinctId = request.headers?.['x-posthog-distinct-id'] ? null : `ryls-lead:${eventId}`;
+      captureEvent(distinctId, 'ryls.meta_lead_tracking', {
+        source: 'backend', pixel_id: pixelId, event_id: eventId, status,
+      }, request);
+    } catch {
+      request.log.warn({ eventId, pixelId }, 'RYLS Meta Lead diagnostic failed');
+    }
+  };
+
   // Keep registration independent of Meta latency. The browser gets the accepted lead ID immediately.
   void sendEvent({
     eventName: 'Lead',
@@ -38,9 +49,13 @@ export async function recordRylsLead({ registrationId, step1, tracking }, reques
     retryTransient: true,
   }).then((results) => {
     for (const result of results) {
+      recordDelivery(result.pixelId, result.accepted ? 'accepted' : 'failed');
       if (!result.accepted) request.log.warn({ eventId, pixelId: result.pixelId }, 'RYLS Meta Lead delivery failed');
     }
-  }).catch(() => request.log.warn({ eventId }, 'RYLS Meta Lead delivery failed'));
+  }).catch(() => {
+    for (const pixelId of pixelIds) recordDelivery(pixelId, 'failed');
+    request.log.warn({ eventId }, 'RYLS Meta Lead delivery failed');
+  });
 
   return { eventId, pixelIds };
 }

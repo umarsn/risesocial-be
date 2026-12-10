@@ -33,6 +33,37 @@ describe('recordRylsLead', () => {
     expect(mocks.captureEvent).toHaveBeenCalledWith(null, 'ryls.lead_created', expect.objectContaining({ lead_id: event.eventId }), request);
   });
 
+  it('records each pixel CAPI result without delaying registration', async () => {
+    mocks.getConfiguredPixelIds.mockReturnValue(['primary', 'secondary']);
+    mocks.sendEvent.mockResolvedValue([
+      { pixelId: 'primary', accepted: true },
+      { pixelId: 'secondary', accepted: false },
+    ]);
+    const lead = await recordRylsLead(form, request);
+    await vi.waitFor(() => expect(mocks.captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'ryls.meta_lead_tracking',
+      expect.objectContaining({ source: 'backend', pixel_id: 'secondary', status: 'failed', event_id: lead.eventId }), request,
+    ));
+    expect(mocks.captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'ryls.meta_lead_tracking',
+      expect.objectContaining({ source: 'backend', pixel_id: 'primary', status: 'accepted', event_id: lead.eventId }), request,
+    );
+  });
+
+  it('records failed delivery for each pixel if CAPI dispatch rejects', async () => {
+    mocks.getConfiguredPixelIds.mockReturnValue(['primary', 'secondary']);
+    mocks.sendEvent.mockRejectedValue(new Error('network failure'));
+    const lead = await recordRylsLead(form, request);
+    await vi.waitFor(() => expect(mocks.captureEvent).toHaveBeenCalledWith(
+      `ryls-lead:${lead.eventId}`, 'ryls.meta_lead_tracking',
+      expect.objectContaining({ pixel_id: 'secondary', status: 'failed' }), request,
+    ));
+    expect(mocks.captureEvent).toHaveBeenCalledWith(
+      `ryls-lead:${lead.eventId}`, 'ryls.meta_lead_tracking',
+      expect.objectContaining({ pixel_id: 'primary', status: 'failed' }), request,
+    );
+  });
+
   it('still allows browser tracking if CAPI credentials are absent', async () => {
     mocks.getConfiguredPixelIds.mockReturnValue([]);
     expect(await recordRylsLead(form, request)).toEqual({ eventId: expect.any(String), pixelIds: [] });
