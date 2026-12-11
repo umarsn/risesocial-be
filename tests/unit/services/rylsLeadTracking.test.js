@@ -6,11 +6,11 @@ import { recordRylsLead } from '../../../src/services/rylsLeadTracking.js';
 
 const mocks = vi.hoisted(() => ({
   sendEvent: vi.fn(), captureEvent: vi.fn(),
-  getConfiguredPixelIds: vi.fn(),
+  getConfiguredPixelIds: vi.fn(), getKnownPixelIds: vi.fn(), getMissingPixelIdRoles: vi.fn(),
 }));
 
 vi.mock('../../../src/integrations/metaCapi.js', () => ({
-  sendEvent: mocks.sendEvent, getConfiguredPixelIds: mocks.getConfiguredPixelIds,
+  sendEvent: mocks.sendEvent, getConfiguredPixelIds: mocks.getConfiguredPixelIds, getKnownPixelIds: mocks.getKnownPixelIds, getMissingPixelIdRoles: mocks.getMissingPixelIdRoles,
 }));
 vi.mock('../../../src/config/posthog.js', () => ({ captureEvent: mocks.captureEvent }));
 
@@ -24,6 +24,8 @@ describe('recordRylsLead', () => {
     vi.clearAllMocks();
     mocks.sendEvent.mockResolvedValue([{ pixelId: 'primary', accepted: true }]);
     mocks.getConfiguredPixelIds.mockReturnValue(['primary']);
+    mocks.getKnownPixelIds.mockReturnValue(['primary']);
+    mocks.getMissingPixelIdRoles.mockReturnValue([]);
   });
 
   it('shares an opaque event ID across delivery and the browser receipt', async () => {
@@ -48,6 +50,10 @@ describe('recordRylsLead', () => {
       expect.anything(), 'ryls.meta_lead_tracking',
       expect.objectContaining({ source: 'backend', pixel_id: 'primary', status: 'accepted', event_id: lead.eventId }), request,
     );
+    expect(mocks.captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking',
+      expect.objectContaining({ source: 'backend', event_name: 'Lead', pixel_id: 'primary', status: 'accepted', event_id: lead.eventId }), request,
+    );
   });
 
   it('records failed delivery for each pixel if CAPI dispatch rejects', async () => {
@@ -68,6 +74,21 @@ describe('recordRylsLead', () => {
     mocks.getConfiguredPixelIds.mockReturnValue([]);
     expect(await recordRylsLead(form, request)).toEqual({ eventId: expect.any(String), pixelIds: [] });
     expect(mocks.sendEvent).not.toHaveBeenCalled();
+    expect(mocks.captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({
+        pixel_id: 'primary', status: 'skipped', $process_person_profile: false,
+      }), request,
+    );
+  });
+
+  it('reports a missing pixel ID by role without blocking registration', async () => {
+    mocks.getMissingPixelIdRoles.mockReturnValue(['primary']);
+    const lead = await recordRylsLead(form, request);
+    expect(mocks.captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({
+        event_id: lead.eventId, pixel_id: null, pixel_role: 'primary', status: 'skipped', reason: 'missing_pixel_id',
+      }), request,
+    );
   });
 
   it('records a saved submission without consulting payment status', async () => {

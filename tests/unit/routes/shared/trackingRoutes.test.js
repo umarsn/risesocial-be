@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 
 vi.mock('../../../../src/integrations/metaCapi.js', () => ({
-  sendEvent: vi.fn().mockResolvedValue(undefined),
+  sendEvent: vi.fn().mockResolvedValue([{ pixelId: 'pixel-123', accepted: true }]),
+  getKnownPixelIds: vi.fn().mockReturnValue(['pixel-123']),
+  getMissingPixelIdRoles: vi.fn().mockReturnValue([]),
 }));
+vi.mock('../../../../src/config/posthog.js', () => ({ captureEvent: vi.fn() }));
 
 describe('trackingRoutes', () => {
   let app;
@@ -70,5 +73,56 @@ describe('trackingRoutes', () => {
 
     expect(response.statusCode).toBe(400);
     expect(sendEvent).not.toHaveBeenCalled();
+  });
+
+  it('records the Meta response for each destination pixel', async () => {
+    const { captureEvent } = await import('../../../../src/config/posthog.js');
+    await app.inject({ method: 'POST', url: '/tracking/event', payload: {
+      event_name: 'ViewContent', event_id: 'event-123', pixel_id: 'pixel-123',
+    } });
+    await vi.waitFor(() => expect(captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({
+        source: 'backend', event_name: 'ViewContent', event_id: 'event-123',
+        pixel_id: 'pixel-123', status: 'accepted',
+      }), expect.anything(),
+    ));
+  });
+
+  it('does not create a PostHog person when browser identity is absent', async () => {
+    const { captureEvent } = await import('../../../../src/config/posthog.js');
+    await app.inject({ method: 'POST', url: '/tracking/event', payload: {
+      event_name: 'ViewContent', event_id: 'event-no-person', pixel_id: 'pixel-123',
+    } });
+    await vi.waitFor(() => expect(captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({ $process_person_profile: false }), expect.anything(),
+    ));
+  });
+
+  it('records failed status when dispatch unexpectedly rejects', async () => {
+    const { captureEvent } = await import('../../../../src/config/posthog.js');
+    sendEvent.mockRejectedValueOnce(new Error('dispatch error'));
+    const response = await app.inject({ method: 'POST', url: '/tracking/event', payload: {
+      event_name: 'ViewContent', event_id: 'error-event', pixel_id: 'pixel-123',
+    } });
+    expect(response.statusCode).toBe(200);
+    await vi.waitFor(() => expect(captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({
+        event_id: 'error-event', pixel_id: 'pixel-123', status: 'failed', reason: 'dispatch_error',
+      }), expect.anything(),
+    ));
+  });
+
+  it('reports unconfigured pixel ID roles for untargeted events', async () => {
+    const { captureEvent } = await import('../../../../src/config/posthog.js');
+    const { getMissingPixelIdRoles } = await import('../../../../src/integrations/metaCapi.js');
+    getMissingPixelIdRoles.mockReturnValueOnce(['secondary']);
+    await app.inject({ method: 'POST', url: '/tracking/event', payload: {
+      event_name: 'ViewContent', event_id: 'event-missing-id',
+    } });
+    await vi.waitFor(() => expect(captureEvent).toHaveBeenCalledWith(
+      expect.anything(), 'meta.pixel_tracking', expect.objectContaining({
+        pixel_id: null, pixel_role: 'secondary', status: 'skipped', reason: 'missing_pixel_id',
+      }), expect.anything(),
+    ));
   });
 });

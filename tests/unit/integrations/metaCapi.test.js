@@ -147,4 +147,25 @@ describe('metaCapi integration', () => {
 
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it('reports a configured pixel whose token is missing without sending to Meta', async () => {
+    process.env.META_PIXEL_ID = 'primary-pixel';
+    const { sendEvent } = await import('../../../src/integrations/metaCapi.js');
+    await expect(sendEvent({ eventName: 'Lead', eventId: 'test' })).resolves.toEqual([
+      { pixelId: 'primary-pixel', accepted: false, skipped: true },
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports the missing primary token while sending to the configured secondary', async () => {
+    process.env.META_PIXEL_ID = 'primary-pixel';
+    process.env.META_PIXEL_ID_2 = 'secondary-pixel';
+    process.env.META_ACCESS_TOKEN_2 = 'secondary-token';
+    const { sendEvent } = await import('../../../src/integrations/metaCapi.js');
+    await expect(sendEvent({ eventName: 'Lead', eventId: 'test' })).resolves.toEqual([
+      { pixelId: 'secondary-pixel', accepted: true },
+      { pixelId: 'primary-pixel', accepted: false, skipped: true },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });

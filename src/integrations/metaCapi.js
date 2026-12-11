@@ -60,6 +60,17 @@ export function getConfiguredPixelIds() {
   return [...new Set(resolveCredentialPairs().map(({ pixelId }) => pixelId))];
 }
 
+export function getKnownPixelIds() {
+  return [...new Set([process.env.META_PIXEL_ID, process.env.META_PIXEL_ID_2].filter(Boolean))];
+}
+
+export function getMissingPixelIdRoles() {
+  return [
+    ...(!process.env.META_PIXEL_ID ? ['primary'] : []),
+    ...(!process.env.META_PIXEL_ID_2 ? ['secondary'] : []),
+  ];
+}
+
 async function postToCapi(events, { pixelId, accessToken, testEventCode, retryTransient }) {
   const payload = { data: events, ...(testEventCode && { test_event_code: testEventCode }) };
   const maxAttempts = retryTransient ? 3 : 1;
@@ -100,9 +111,12 @@ export async function sendEvent({
   retryTransient = false,
 }) {
   const pairs = resolveCredentialPairs(pixelId);
+  const targets = pixelId ? getKnownPixelIds().filter(id => id === pixelId) : getKnownPixelIds();
+  const skipped = targets.filter(id => !pairs.some(pair => pair.pixelId === id))
+    .map(id => ({ pixelId: id, accepted: false, skipped: true }));
   if (pairs.length === 0) {
     console.warn('[metaCapi] no pixel/token pair configured, skipping CAPI');
-    return [];
+    return skipped;
   }
 
   const eventPayload = {
@@ -117,8 +131,9 @@ export async function sendEvent({
 
   const testEventCode = process.env.META_TEST_EVENT_CODE || undefined;
   const uniquePairs = [...new Map(pairs.map(pair => [pair.pixelId, pair])).values()];
-  return Promise.all(
+  const results = await Promise.all(
     uniquePairs.map((pair) => postToCapi([eventPayload], { ...pair, testEventCode, retryTransient })),
   );
+  return [...results, ...skipped];
 }
 
