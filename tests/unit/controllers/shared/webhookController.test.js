@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { sendEvent } = vi.hoisted(() => ({ sendEvent: vi.fn() }));
+vi.mock('../../../../src/integrations/metaCapi.js', () => ({ sendEvent }));
+
 const mockMidtransService = {
   verifyWebhookSignature: vi.fn(),
 };
@@ -56,6 +59,7 @@ describe('WebhookController', () => {
     mockMidtransService.verifyWebhookSignature.mockReturnValue(true);
     mockPrisma.transaction.findUnique.mockResolvedValue({ id: 20, status: 'pending' });
     mockAcademyEnrollmentRepository.ensureForPaidTransaction.mockResolvedValue({ id: 50 });
+    sendEvent.mockResolvedValue([]);
   });
 
   it('creates academy enrollment when webhook settles academy payment', async () => {
@@ -107,5 +111,37 @@ describe('WebhookController', () => {
 
     expect(reply._status).toBe(200);
     expect(mockAcademyEnrollmentRepository.ensureForPaidTransaction).not.toHaveBeenCalled();
+  });
+
+  it('sends a RYLS Purchase only for a newly confirmed payment', async () => {
+    mockPrisma.$transaction.mockImplementation(async (fn) => fn({
+      transaction: { update: vi.fn() },
+      midtransTransaction: { update: vi.fn() },
+      rylsPayment: { findUnique: vi.fn().mockResolvedValue(null) },
+      academyEnrollment: { findFirst: vi.fn().mockResolvedValue(null) },
+    }));
+    const transaction = { product_type: 'Rise Young Leaders Scholarship', customer_email: 'test@example.com', amount: 10000, currency: 'IDR' };
+    const request = { body: { order_id: 'RYLS-1', transaction_status: 'settlement', status_code: '200' } };
+    mockPrisma.transaction.findUnique.mockResolvedValueOnce({ id: 20, status: 'pending' }).mockResolvedValueOnce(transaction);
+    await controller.handleMidtransWebhook(request, makeReply());
+    expect(sendEvent).toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Purchase', eventId: 'ryls-purchase-RYLS-1', customData: expect.objectContaining({ value: 10000, currency: 'IDR' }) }));
+
+    mockPrisma.transaction.findUnique.mockResolvedValueOnce({ id: 20, status: 'paid' }).mockResolvedValueOnce(transaction);
+    await controller.handleMidtransWebhook(request, makeReply());
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an unrecognized RYLS fraud status pending and does not send Purchase', async () => {
+    const update = vi.fn();
+    mockPrisma.transaction.findUnique.mockResolvedValue({ id: 20, status: 'pending', product_type: 'Rise Young Leaders Scholarship' });
+    mockPrisma.$transaction.mockImplementation(async (fn) => fn({
+      transaction: { update },
+      midtransTransaction: { update: vi.fn() },
+      rylsPayment: { findUnique: vi.fn().mockResolvedValue(null) },
+      academyEnrollment: { findFirst: vi.fn().mockResolvedValue(null) },
+    }));
+    await controller.handleMidtransWebhook({ body: { order_id: 'RYLS-2', transaction_status: 'capture', fraud_status: 'review', status_code: '200' } }, makeReply());
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'pending' }) }));
+    expect(sendEvent).not.toHaveBeenCalled();
   });
 });

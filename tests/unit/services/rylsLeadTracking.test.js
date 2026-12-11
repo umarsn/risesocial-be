@@ -109,7 +109,7 @@ describe('recordRylsLead', () => {
     expect(first.eventId).toEqual(retried.eventId);
     expect(second.eventId).not.toEqual(first.eventId);
   });
-  it('returns the same lead ID through the final-submit response schema only after a successful save', async () => {
+  it('does not send a Lead when the final registration is submitted', async () => {
     const controller = new UserRylsRegistrationController();
     controller.registrationService = {
       submitRegistration: vi.fn()
@@ -133,10 +133,8 @@ describe('recordRylsLead', () => {
 
       const saved = await app.inject({ method: 'POST', url: '/submit', payload });
       expect(saved.statusCode).toBe(201);
-      const { metaLead } = saved.json().data;
-      expect(metaLead).toEqual({ eventId: expect.any(String), pixelIds: ['primary'] });
-      expect(mocks.sendEvent).toHaveBeenCalledWith(expect.objectContaining({ eventId: metaLead.eventId }));
-      expect(mocks.captureEvent).toHaveBeenCalledWith(null, 'ryls.lead_created', expect.objectContaining({ utm_source: 'meta' }), expect.anything());
+      expect(saved.json().data.metaLead).toBeUndefined();
+      expect(mocks.sendEvent).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

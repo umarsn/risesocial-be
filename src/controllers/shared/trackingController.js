@@ -1,6 +1,8 @@
 import { getKnownPixelIds, getMissingPixelIdRoles, sendEvent } from '../../integrations/metaCapi.js';
 import { captureEvent } from '../../config/posthog.js';
 import { errorResponse, successResponse } from '../../utils/response.js';
+import { rylsDraftService } from '../../services/rylsDraftService.js';
+import { recordRylsLead } from '../../services/rylsLeadTracking.js';
 
 const ALLOWED_EVENTS = [
   'ViewContent',
@@ -9,11 +11,30 @@ const ALLOWED_EVENTS = [
   'CompleteRegistration',
   'CompleteRegistrationStep2',
   'CompleteRegistrationStep3',
+  'RegistrationStep1Viewed',
+  'RegistrationStep2Viewed',
+  'RegistrationStep3Viewed',
   'RYLSRegisterClick',
   'RYLSGuidebookClick',
 ];
 
 export class TrackingController {
+  async trackRylsLead(request, reply) {
+    const { resumeToken, tracking } = request.body ?? {};
+    if (typeof resumeToken !== 'string' || !/^[a-f0-9]{64}$/i.test(resumeToken)) {
+      return reply.status(400).send(errorResponse('Invalid draft token', 400));
+    }
+    const draft = await rylsDraftService.getDraft(resumeToken);
+    const step1 = draft?.formData?.step1;
+    const required = ['fullName', 'email', 'residence', 'nationality', 'whatsapp', 'institution', 'dateOfBirth', 'gender', 'discoverSource', 'scholarshipType'];
+    if (!draft || draft.currentStep < 2 || !step1 || !required.every(key => typeof step1[key] === 'string' && step1[key].trim())
+      || (step1.discoverSource === 'OTHER' && (typeof step1.discoverOtherText !== 'string' || !step1.discoverOtherText.trim()))) {
+      return reply.status(400).send(errorResponse('Incomplete registration', 400));
+    }
+    const metaLead = await recordRylsLead({ registrationId: resumeToken, step1, tracking }, request);
+    return reply.send(successResponse(metaLead, 'Lead tracked'));
+  }
+
   async trackEvent(request, reply) {
     const {
       event_name,

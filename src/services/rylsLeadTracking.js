@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { captureEvent } from '../config/posthog.js';
 import { getConfiguredPixelIds, getKnownPixelIds, getMissingPixelIdRoles, sendEvent } from '../integrations/metaCapi.js';
 
-const SOURCE_URL = 'https://risesocial.org/programs/rise-young-leaders-summit/registration/success';
+const SOURCE_URL = 'https://risesocial.org/programs/rise-young-leaders-summit/registration/payment';
 
 export async function recordRylsLead({ registrationId, step1, tracking }, request) {
   const email = step1?.email?.trim();

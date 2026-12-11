@@ -5,10 +5,12 @@ import {
   mapPaymentMethod,
   isAllowedTransition,
   parseMidtransTimestamp,
+  PRODUCT_TYPE,
 } from '../../constants/paymentHelpers.js';
 import prisma from '../../config/database.js';
 import posthog, { captureEvent } from '../../config/posthog.js';
 import { academyEnrollmentRepository } from '../../repositories/cohorts/academyEnrollmentRepository.js';
+import { sendEvent } from '../../integrations/metaCapi.js';
 
 /**
  * WebhookController - Simplified webhook handler
@@ -56,7 +58,7 @@ export class WebhookController {
       // instead of throwing P2025 → 500 → wasted Midtrans retry budget.
       const existing = await prisma.transaction.findUnique({
         where: { transaction_code: order_id },
-        select: { id: true, status: true },
+        select: { id: true, status: true, product_type: true },
       });
       if (!existing) {
         return reply.status(200).send({
@@ -65,6 +67,10 @@ export class WebhookController {
           reason: 'unknown_order_id',
           order_id,
         });
+      }
+      if (existing.product_type === PRODUCT_TYPE.RYLS_SCHOLARSHIP && genericStatus === 'paid'
+        && fraud_status && String(fraud_status).toLowerCase() !== 'accept') {
+        genericStatus = 'pending';
       }
 
       // Step 3d: Out-of-order guard — skip Layer 1 downgrade if existing status
@@ -164,7 +170,7 @@ export class WebhookController {
       if (allowL1Update && (genericStatus === 'paid' || genericStatus === 'expired' || genericStatus === 'failed')) {
         const transaction = await prisma.transaction.findUnique({
           where: { transaction_code: order_id },
-          select: { user_id: true, customer_email: true, customer_name: true, amount: true, currency: true, product_type: true, metadata: true },
+          select: { user_id: true, customer_email: true, customer_name: true, customer_phone: true, amount: true, currency: true, product_type: true, metadata: true },
         });
 
         if (transaction) {
@@ -183,6 +189,24 @@ export class WebhookController {
           const eventPrefix = transaction.product_type === 'academy_enrollment' ? 'academy' : 'ryls';
 
           if (genericStatus === 'paid') {
+            if (transaction.product_type === PRODUCT_TYPE.RYLS_SCHOLARSHIP && existing.status !== 'paid'
+              && (!fraud_status || String(fraud_status).toLowerCase() === 'accept')) {
+              const eventId = `ryls-purchase-${order_id}`;
+              void sendEvent({
+                eventName: 'Purchase', eventId,
+                eventSourceUrl: 'https://risesocial.org/programs/rise-young-leaders-summit/registration/payment',
+                userData: { email: transaction.customer_email, phone: transaction.customer_phone },
+                customData: { value: Number(transaction.amount), currency: transaction.currency, content_name: 'RYLS Registration' },
+                retryTransient: true,
+              }).then((results) => {
+                for (const result of results) {
+                  captureEvent(distinctId, 'meta.pixel_tracking', {
+                    source: 'backend', event_name: 'Purchase', event_id: eventId,
+                    pixel_id: result.pixelId, status: result.skipped ? 'skipped' : result.accepted ? 'accepted' : 'failed',
+                  });
+                }
+              }).catch(() => request.log?.warn({ eventId }, 'RYLS Purchase CAPI delivery failed'));
+            }
             captureEvent(distinctId, `${eventPrefix}.payment_completed`, {
               source: 'backend',
               transaction_code: order_id,
