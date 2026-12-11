@@ -23,6 +23,9 @@ const mockRegistrationRepository = {
 const mockFileUploadService = {
   deleteFile: vi.fn(),
 };
+const mockPaymentRepository = { findForRegistration: vi.fn() };
+
+vi.mock('../../../../src/repositories/user/rylsPaymentRepository.js', () => ({ rylsPaymentRepository: mockPaymentRepository }));
 
 vi.mock('../../../../src/repositories/user/rylsRegistrationRepository.js', () => ({
   rylsRegistrationRepository: mockRegistrationRepository,
@@ -70,6 +73,7 @@ describe('RylsRegistrationService', () => {
 
     it('should route to fully funded flow when scholarshipType is FULLY_FUNDED', async () => {
       const validFormData = {
+        paymentId: 1,
         step1: {
           fullName: 'Budi',
           email: 'budi@example.com',
@@ -90,6 +94,7 @@ describe('RylsRegistrationService', () => {
       const reg = makeRegistration({ scholarship_type: 'FULLY_FUNDED' });
       const sub = makeSubmission({ essay_topic: 'Leadership', essay_description: 'My essay' });
       mockRegistrationRepository.createFullyFundedFlow.mockResolvedValue({ registration: reg, submission: sub });
+      mockPaymentRepository.findForRegistration.mockResolvedValue({ scholarship_type: 'FULLY_FUNDED', status: 'pending', payment_proof_id: 42, registration_id: null, transaction: { provider: 'paypal', status: 'pending', customer_email: 'budi@example.com', product_type: 'Rise Young Leaders Scholarship' } });
 
       const result = await service.submitRegistration(validFormData);
 
@@ -98,6 +103,7 @@ describe('RylsRegistrationService', () => {
         essayTopic: validFormData.essayTopic,
         essayFileId: validFormData.essayFileId,
         essayDescription: validFormData.essayDescription,
+        paymentId: 1,
       });
       expect(mockRegistrationRepository.createSelfFundedFlow).not.toHaveBeenCalled();
       expect(result.scholarshipType).toBe('FULLY_FUNDED');
@@ -105,6 +111,7 @@ describe('RylsRegistrationService', () => {
 
     it('should route to self funded flow when scholarshipType is SELF_FUNDED', async () => {
       const validFormData = {
+        paymentId: 2,
         step1: {
           fullName: 'Rina',
           email: 'rina@example.com',
@@ -126,6 +133,7 @@ describe('RylsRegistrationService', () => {
       const reg = makeRegistration({ scholarship_type: 'SELF_FUNDED' });
       const sub = makeSubmission({ passport_number: 'A1234567', need_visa: false, read_policies: true });
       mockRegistrationRepository.createSelfFundedFlow.mockResolvedValue({ registration: reg, submission: sub });
+      mockPaymentRepository.findForRegistration.mockResolvedValue({ scholarship_type: 'SELF_FUNDED', registration_id: null, transaction: { provider: 'midtrans', status: 'paid', customer_email: 'rina@example.com', product_type: 'Rise Young Leaders Scholarship' } });
 
       const result = await service.submitRegistration(validFormData);
 
@@ -135,9 +143,38 @@ describe('RylsRegistrationService', () => {
         needVisa: validFormData.needVisa,
         headshotFileId: validFormData.headshotFileId,
         readPolicies: validFormData.readPolicies,
+        paymentId: 2,
       });
       expect(mockRegistrationRepository.createFullyFundedFlow).not.toHaveBeenCalled();
       expect(result.scholarshipType).toBe('SELF_FUNDED');
+    });
+  });
+
+  describe('payment validation', () => {
+    const form = { paymentId: 1, step1: { email: 'test@example.com', scholarshipType: 'FULLY_FUNDED' } };
+    const transaction = { provider: 'paypal', status: 'pending', customer_email: 'test@example.com', product_type: 'Rise Young Leaders Scholarship' };
+    const payment = { registration_id: null, scholarship_type: 'FULLY_FUNDED', payment_proof_id: 3, status: 'pending', transaction };
+
+    it('allows PayPal proof pending verification and confirmed Midtrans payments', async () => {
+      mockPaymentRepository.findForRegistration.mockResolvedValueOnce(payment).mockResolvedValueOnce({ ...payment, transaction: { ...transaction, provider: 'midtrans', status: 'paid' } });
+      await expect(service.validatePayment(form)).resolves.toBeUndefined();
+      await expect(service.validatePayment(form)).resolves.toBeUndefined();
+    });
+
+    it('rejects absent, mismatched, reused or unpaid payments', async () => {
+      await expect(service.validatePayment({ ...form, paymentId: null })).rejects.toThrow('Missing required fields');
+      for (const invalid of [
+        null,
+        { ...payment, payment_proof_id: null },
+        { ...payment, registration_id: 7 },
+        { ...payment, scholarship_type: 'SELF_FUNDED' },
+        { ...payment, transaction: { ...transaction, customer_email: 'other@example.com' } },
+        { ...payment, transaction: { ...transaction, provider: 'midtrans', status: 'pending' } },
+        { ...payment, transaction: { ...transaction, status: 'failed' } },
+      ]) {
+        mockPaymentRepository.findForRegistration.mockResolvedValueOnce(invalid);
+        await expect(service.validatePayment(form)).rejects.toThrow('Invalid or incomplete payment');
+      }
     });
   });
 

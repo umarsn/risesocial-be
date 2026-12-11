@@ -2,6 +2,8 @@ import { rylsRegistrationRepository } from '../../repositories/user/rylsRegistra
 import { fileUploadService } from '../shared/fileUploadService.js';
 import { rylsDraftService } from '../rylsDraftService.js';
 import { periodToDateRange } from '../../utils/periodToDateRange.js';
+import { rylsPaymentRepository } from '../../repositories/user/rylsPaymentRepository.js';
+import { PAYMENT_PROVIDER, PAYMENT_STATUS, PRODUCT_TYPE } from '../../constants/paymentHelpers.js';
 
 export class RylsRegistrationService {
   constructor() {
@@ -20,6 +22,7 @@ export class RylsRegistrationService {
     let result;
     // FULLY_FUNDED validation and routing
     if (scholarshipType === 'FULLY_FUNDED') {
+      await this.validatePayment(formData);
       result = await this.submitFullyFundedRegistration(formData);
     } else if (scholarshipType === 'SELF_FUNDED') {
       // SELF_FUNDED validation and routing
@@ -33,6 +36,7 @@ export class RylsRegistrationService {
         throw new Error(`Missing required fields for SELF_FUNDED scholarship type: ${missingFields.join(', ')}`);
       }
 
+      await this.validatePayment(formData);
       result = await this.submitSelfFundedRegistration(formData);
     } else {
       throw new Error(`Invalid scholarshipType: ${scholarshipType}`);
@@ -46,6 +50,26 @@ export class RylsRegistrationService {
     }
 
     return result;
+  }
+
+  async validatePayment(formData) {
+    if (!Number.isInteger(formData.paymentId) || formData.paymentId < 1) {
+      throw new Error('Missing required fields: paymentId');
+    }
+    const payment = await rylsPaymentRepository.findForRegistration(formData.paymentId);
+    const transaction = payment?.transaction;
+    const email = formData.step1?.email?.trim().toLowerCase();
+    const matches = payment && transaction && !payment.registration_id
+      && payment.scholarship_type === formData.step1?.scholarshipType
+      && transaction.product_type === PRODUCT_TYPE.RYLS_SCHOLARSHIP
+      && email && transaction.customer_email?.trim().toLowerCase() === email;
+    const paypal = transaction?.provider === PAYMENT_PROVIDER.PAYPAL
+      && [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PAID].includes(transaction.status)
+      && [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PAID].includes(payment?.status)
+      && Boolean(payment?.payment_proof_id);
+    const midtrans = transaction?.provider === PAYMENT_PROVIDER.MIDTRANS
+      && transaction.status === PAYMENT_STATUS.PAID;
+    if (!matches || (!paypal && !midtrans)) throw new Error('Invalid or incomplete payment');
   }
 
   async submitFullyFundedRegistration(formData) {

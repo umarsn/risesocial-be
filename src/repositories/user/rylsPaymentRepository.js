@@ -7,6 +7,13 @@ import prisma from '../../config/database.js';
  */
 export class RylsPaymentRepository {
 
+  async findForRegistration(id) {
+    return prisma.rylsPayment.findUnique({
+      where: { id },
+      include: { transaction: true },
+    });
+  }
+
   /**
    * Create RYLS payment record (links to transaction)
    * @param {Object} data - RYLS payment data

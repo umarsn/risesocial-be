@@ -42,10 +42,11 @@ export class RylsRegistrationRepository extends BaseRepository {
         const submission = await tx.rylsFullyFundedSubmission.create({ data: submissionData });
 
         if (paymentId) {
-          await tx.rylsPayment.update({
-            where: { id: parseInt(paymentId) },
-            data: { registration: { connect: { id: registration.id } } },
+          const linked = await tx.rylsPayment.updateMany({
+            where: { id: parseInt(paymentId), registration_id: null },
+            data: { registration_id: registration.id },
           });
+          if (linked.count !== 1) throw new Error('Invalid or already used payment');
         }
 
         return { registration, submission };
@@ -53,6 +54,7 @@ export class RylsRegistrationRepository extends BaseRepository {
 
       return result;
     } catch (error) {
+      if (error.message === 'Invalid or already used payment') throw error;
       throw new Error('Failed to create fully funded registration');
     }
   }
@@ -91,10 +93,11 @@ export class RylsRegistrationRepository extends BaseRepository {
         });
 
         if (paymentId) {
-          await tx.rylsPayment.update({
-            where: { id: parseInt(paymentId) },
-            data: { registration: { connect: { id: registration.id } } },
+          const linked = await tx.rylsPayment.updateMany({
+            where: { id: parseInt(paymentId), registration_id: null },
+            data: { registration_id: registration.id },
           });
+          if (linked.count !== 1) throw new Error('Invalid or already used payment');
         }
 
         return { registration, submission };
@@ -102,6 +105,7 @@ export class RylsRegistrationRepository extends BaseRepository {
 
       return result;
     } catch (error) {
+      if (error.message === 'Invalid or already used payment') throw error;
       throw new Error('Failed to create self funded registration');
     }
   }
