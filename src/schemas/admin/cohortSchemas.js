@@ -492,6 +492,7 @@ const cohortPlacementItemSchema = {
         certificate_code: { type: 'string' },
         file_path: { type: ['string', 'null'] },
         file_url: { type: ['string', 'null'] },
+        grades_transcript: { type: ['object', 'null'], additionalProperties: true },
       },
     },
   },
