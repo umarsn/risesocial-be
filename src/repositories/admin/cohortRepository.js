@@ -239,7 +239,7 @@ export class AdminCohortRepository extends BaseRepository {
       where,
       include: {
         user: { select: { id: true, first_name: true, last_name: true, email: true, phone: true, avatar: true } },
-        certificate: { select: { id: true, certificate_code: true, file_path: true } },
+        certificate: { select: { id: true, certificate_code: true, file_path: true, grades_transcript: true } },
         academy_enrollment: { select: { id: true, academy_id: true } },
       },
       orderBy: { created_at: 'desc' },
